@@ -1,3 +1,5 @@
+from services.uncertainty_budget import evaluate_from_agent_outputs
+
 from typing import Any, Dict, List, Optional, TypedDict
 from langgraph.graph import END, StateGraph
 
@@ -8,11 +10,13 @@ from agents.review_agent import run_review_agent
 from agents.transport_agent import run_transport_agent
 from agents.weather_agent import run_weather_agent
 from services.budget_engine import allocate_budget, validate_estimated_expenses
+from services.group_negotiator import negotiate_group_preferences
 from services.route_optimizer import optimize_itinerary_routes
 from utils.schemas import (
     AccommodationAgentOutput,
     BudgetAllocation,
     DestinationAgentOutput,
+    GroupNegotiationReport,
     ItineraryAgentOutput,
     ReviewReport,
     TransportAgentOutput,
@@ -26,6 +30,7 @@ class TravelGraphState(TypedDict):
     resolved_destination: str
     budget_allocation: Optional[BudgetAllocation]
     destination_output: Optional[DestinationAgentOutput]
+    negotiation_output: Optional[GroupNegotiationReport]
     weather_output: Optional[WeatherSummary]
     transport_output: Optional[TransportAgentOutput]
     accommodation_output: Optional[AccommodationAgentOutput]
@@ -54,6 +59,29 @@ def destination_node(state: TravelGraphState) -> Dict[str, Any]:
         "resolved_destination": resolved,
         "execution_trace": trace,
     }
+
+
+def negotiation_node(state: TravelGraphState) -> Dict[str, Any]:
+    req = state["request"]
+    trace = list(state.get("execution_trace", []))
+    if len(req.traveler_profiles) > 1:
+        neg_report = negotiate_group_preferences(
+            destination=state["resolved_destination"],
+            profiles=req.traveler_profiles,
+        )
+        trace.append(
+            f"TRIPWISE Group Negotiator: Balanced {neg_report.traveler_count} profiles "
+            f"(Jain's Fairness: {neg_report.jains_fairness_index:.4f}; "
+            f"Excluded vetoes: {len(neg_report.vetoed_activities)})."
+        )
+    else:
+        neg_report = GroupNegotiationReport(
+            traveler_count=req.travellers,
+            jains_fairness_index=1.0,
+            negotiation_summary="Single preference profile used; no multi-party conflict resolution needed.",
+        )
+        trace.append("TRIPWISE Group Negotiator: Single-profile mode (Fairness: 1.0000).")
+    return {"negotiation_output": neg_report, "execution_trace": trace}
 
 
 def weather_node(state: TravelGraphState) -> Dict[str, Any]:
@@ -93,10 +121,11 @@ def itinerary_node(state: TravelGraphState) -> Dict[str, Any]:
         resolved_destination=state["resolved_destination"],
         allocation=state["budget_allocation"],
         weather=state["weather_output"],
+        negotiation=state.get("negotiation_output"),
         feedback=state.get("replan_feedback", ""),
     )
     trace = list(state.get("execution_trace", []))
-    trace.append("Itinerary Agent: Built geographically clustered day-wise schedule & food picks.")
+    trace.append("Itinerary Agent: Built fairness-aligned, geographically clustered schedule.")
     return {"itinerary_output": itin_out, "execution_trace": trace}
 
 
@@ -156,6 +185,7 @@ def build_travel_graph():
 
     workflow.add_node("budget", budget_node)
     workflow.add_node("destination", destination_node)
+    workflow.add_node("negotiate_group", negotiation_node)
     workflow.add_node("weather", weather_node)
     workflow.add_node("transport", transport_node)
     workflow.add_node("accommodation", accommodation_node)
@@ -165,7 +195,8 @@ def build_travel_graph():
 
     workflow.set_entry_point("budget")
     workflow.add_edge("budget", "destination")
-    workflow.add_edge("destination", "weather")
+    workflow.add_edge("destination", "negotiate_group")
+    workflow.add_edge("negotiate_group", "weather")
     workflow.add_edge("weather", "transport")
     workflow.add_edge("transport", "accommodation")
     workflow.add_edge("accommodation", "itinerary")
@@ -186,8 +217,8 @@ def build_travel_graph():
 
 def run_multi_agent_planner(request: TripRequest) -> Dict[str, Any]:
     """
-    Executes the full LangGraph multi-agent travel planning pipeline (including OR-Tools
-    route optimization) and returns a unified structured dictionary.
+    Executes the full TRIPWISE-enhanced LangGraph multi-agent travel planning pipeline
+    and returns a unified structured dictionary.
     """
     graph = build_travel_graph()
     initial_state: TravelGraphState = {
@@ -195,6 +226,7 @@ def run_multi_agent_planner(request: TripRequest) -> Dict[str, Any]:
         "resolved_destination": request.destination or "",
         "budget_allocation": None,
         "destination_output": None,
+        "negotiation_output": None,
         "weather_output": None,
         "transport_output": None,
         "accommodation_output": None,
@@ -230,11 +262,20 @@ def run_multi_agent_planner(request: TripRequest) -> Dict[str, Any]:
         activities_cost=activities_est,
     )
 
+    uncertainty_report = evaluate_from_agent_outputs(
+    request=request,
+    allocation=allocation,
+    transport=transport,
+    accommodation=accommodation,
+    itinerary=itinerary,
+    )
+
     return {
         "request": request,
         "resolved_destination": final_state["resolved_destination"],
         "budget_allocation": allocation,
         "destination_output": final_state["destination_output"],
+        "negotiation_output": final_state["negotiation_output"],
         "weather_output": final_state["weather_output"],
         "transport_output": transport,
         "accommodation_output": accommodation,
@@ -243,4 +284,5 @@ def run_multi_agent_planner(request: TripRequest) -> Dict[str, Any]:
         "review_report": final_state["review_report"],
         "expense_summary": expense_summary,
         "execution_trace": final_state["execution_trace"],
+        "uncertainty_report": uncertainty_report,
     }

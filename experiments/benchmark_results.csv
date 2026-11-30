@@ -1,0 +1,13 @@
+scenario_id,system,group_satisfaction,jains_fairness,budget_violated,budget_error_pct,recovery_success,itinerary_preservation_pct,constraint_satisfied,execution_time_s
+S1_Goa_Group3,Single-Prompt LLM,0.45,1.0,1,5.26,0,0.0,0,7.77
+S1_Goa_Group3,Basic Multi-Agent,0.5518,0.9973,0,11.05,0,0.0,0,48.06
+S1_Goa_Group3,TRIPWISE Multi-Agent (Proposed),0.5154,0.9848,0,7.89,1,66.67,1,172.84
+S2_Jaipur_TightBudget,Single-Prompt LLM,0.5111,0.9859,1,18.42,0,0.0,0,154.82
+S2_Jaipur_TightBudget,Basic Multi-Agent,0.6333,0.9908,0,9.21,0,0.0,1,65.42
+S2_Jaipur_TightBudget,TRIPWISE Multi-Agent (Proposed),0.5321,0.9996,0,2.63,1,88.89,1,17.68
+S3_Munnar_NatureGroup,Single-Prompt LLM,0.4958,0.9972,0,13.53,0,0.0,0,3.67
+S3_Munnar_NatureGroup,Basic Multi-Agent,0.7403,0.9502,0,8.27,0,0.0,1,83.6
+S3_Munnar_NatureGroup,TRIPWISE Multi-Agent (Proposed),0.5605,1.0,0,14.29,1,77.78,1,23.75
+S4_Pondicherry_Weekend,Single-Prompt LLM,0.45,1.0,1,5.26,0,0.0,0,2.68
+S4_Pondicherry_Weekend,Basic Multi-Agent,0.5875,0.9481,0,21.05,0,0.0,1,64.83
+S4_Pondicherry_Weekend,TRIPWISE Multi-Agent (Proposed),0.5367,0.9839,0,21.05,1,83.33,1,28.34

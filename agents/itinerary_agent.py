@@ -1,6 +1,8 @@
+from typing import Optional
 from utils.llm import generate_structured
 from utils.schemas import (
     BudgetAllocation,
+    GroupNegotiationReport,
     ItineraryAgentOutput,
     TripRequest,
     WeatherSummary,
@@ -15,7 +17,9 @@ SYSTEM_INSTRUCTION = (
     "2. Balance Morning, Afternoon, and Evening slots with realistic durations (1.5 to 3.5 hours per activity).\n"
     "3. Include local restaurant/cuisine recommendations matching dietary preferences.\n"
     "4. Keep daily activity + food costs within the allocated Activities + Food budget.\n"
-    "5. Set data_source to 'ai_estimated'."
+    "5. If Group Negotiation output is provided, prioritize top consensus activities, NEVER schedule vetoed tags/activities, "
+    "and mention in the activity description which travelers' interests it satisfies.\n"
+    "6. Set data_source to 'ai_estimated'."
 )
 
 
@@ -31,16 +35,34 @@ def run_itinerary_agent(
     resolved_destination: str,
     allocation: BudgetAllocation,
     weather: WeatherSummary,
+    negotiation: Optional[GroupNegotiationReport] = None,
     feedback: str = "",
 ) -> ItineraryAgentOutput:
     """
-    Generates a geographically clustered day-by-day itinerary with local food picks
-    and per-day cost estimates.
+    Generates a geographically clustered day-by-day itinerary with local food picks,
+    enforcing multi-traveler consensus scores and hard vetoes when provided.
     """
     food_budget = _get_category_budget(allocation, "Food")
     activities_budget = _get_category_budget(allocation, "Activities")
     combined_daily_budget = round((food_budget + activities_budget) / request.days, 2)
     feedback_clause = f"\nReviewer Replanning Feedback to Address: {feedback}\n" if feedback else ""
+
+    negotiation_clause = ""
+    if negotiation and negotiation.traveler_count > 1:
+        top_picks = "\n".join(
+            f"  - {a.activity_name} (Category: {a.category}, Consensus: {a.consensus_score:.2f}; {a.explanation})"
+            for a in negotiation.ranked_activities[:8]
+        )
+        vetoes = ", ".join(negotiation.active_vetoes) if negotiation.active_vetoes else "None"
+        restrictions = ", ".join(
+            r for p in request.traveler_profiles for r in p.restrictions if r.strip()
+        ) or "None"
+        negotiation_clause = (
+            f"\nGROUP PREFERENCE NEGOTIATION CONSTRAINTS ({negotiation.traveler_count} travelers):\n"
+            f"- Hard Vetoed Tags (STRICTLY FORBIDDEN): {vetoes}\n"
+            f"- Individual Restrictions: {restrictions}\n"
+            f"- Prioritized Consensus Activities:\n{top_picks}\n"
+        )
 
     prompt = (
         f"Destination: {resolved_destination}\n"
@@ -51,6 +73,7 @@ def run_itinerary_agent(
         f"Weather Context: {weather.expected_condition} ({weather.temperature_range_c})\n"
         f"Allocated Food Budget: ₹{food_budget:,.2f} | Allocated Activities Budget: ₹{activities_budget:,.2f} "
         f"(approx. ₹{combined_daily_budget:,.2f}/day total for food + activities)\n"
+        f"{negotiation_clause}"
         f"{feedback_clause}\n"
         f"Generate a complete {request.days}-day itinerary. Each day must focus on a specific geographic zone "
         "(`area_focus`), include Morning, Afternoon, and Evening activities, 2-3 local restaurant/food spots, "
