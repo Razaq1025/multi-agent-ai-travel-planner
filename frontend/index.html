@@ -1,0 +1,977 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TRIPWISE — Multi-Agent AI Travel Planner</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body class="bg-slate-50 text-slate-900 antialiased">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState } = React;
+
+    const INTEREST_OPTIONS = [
+      "Beaches",
+      "Adventure",
+      "Nature",
+      "Historical Places",
+      "Food",
+      "Shopping",
+      "Sightseeing",
+      "Spiritual & Culture",
+    ];
+
+    const MONTHS = [
+      "Flexible", "January", "February", "March", "April", "May", "June",
+      "July", "August", "September", "October", "November", "December",
+    ];
+
+    function App() {
+      const [startingLocation, setStartingLocation] = useState("Visakhapatnam");
+      const [destination, setDestination] = useState("Goa");
+      const [days, setDays] = useState(3);
+      const [travellers, setTravellers] = useState(2);
+      const [totalBudget, setTotalBudget] = useState(25000);
+      const [travelMonth, setTravelMonth] = useState("November");
+      const [interests, setInterests] = useState(["Beaches", "Historical Places", "Food"]);
+      const [transportPref, setTransportPref] = useState("Any");
+      const [accommodationPref, setAccommodationPref] = useState("Mid-range");
+      const [dietaryPref, setDietaryPref] = useState("No restrictions");
+      const [notes, setNotes] = useState("");
+
+      const [enableGroupMode, setEnableGroupMode] = useState(true);
+      const [profiles, setProfiles] = useState([
+        { name: "Traveler 1", interests: ["Adventure", "Beaches"], vetoed_tags: "" },
+        { name: "Traveler 2", interests: ["Historical Places", "Food"], vetoed_tags: "water_sports" },
+      ]);
+
+      const [loading, setLoading] = useState(false);
+      const [recovering, setRecovering] = useState(false);
+      const [error, setError] = useState("");
+      const [plan, setPlan] = useState(null);
+      const [activeTab, setActiveTab] = useState("itinerary");
+
+      const [scenarioType, setScenarioType] = useState("heavy_rainfall");
+      const [severityValue, setSeverityValue] = useState(0.2);
+      const [targetName, setTargetName] = useState("");
+      const [lockedActivities, setLockedActivities] = useState([]);
+
+      const toggleMainInterest = (item) => {
+        setInterests((prev) =>
+          prev.includes(item) ? prev.filter((i) => i !== item) : [...prev, item]
+        );
+      };
+
+      const addTraveler = () => {
+        setProfiles((prev) => [
+          ...prev,
+          { name: `Traveler ${prev.length + 1}`, interests: ["Sightseeing", "Food"], vetoed_tags: "" },
+        ]);
+        setTravellers((t) => Math.max(t, profiles.length + 1));
+      };
+
+      const removeTraveler = (idx) => {
+        if (profiles.length <= 2) return;
+        setProfiles((prev) => prev.filter((_, i) => i !== idx));
+      };
+
+      const updateProfile = (idx, field, value) => {
+        setProfiles((prev) =>
+          prev.map((p, i) => (i === idx ? { ...p, [field]: value } : p))
+        );
+      };
+
+      const toggleProfileInterest = (idx, interest) => {
+        setProfiles((prev) =>
+          prev.map((p, i) => {
+            if (i !== idx) return p;
+            const exists = p.interests.includes(interest);
+            return {
+              ...p,
+              interests: exists
+                ? p.interests.filter((x) => x !== interest)
+                : [...p.interests, interest],
+            };
+          })
+        );
+      };
+
+      const toggleLockActivity = (placeName) => {
+        setLockedActivities((prev) =>
+          prev.includes(placeName) ? prev.filter((n) => n !== placeName) : [...prev, placeName]
+        );
+      };
+
+      const handleGenerate = async (e) => {
+        e.preventDefault();
+        if (!startingLocation.trim()) {
+          setError("Please enter a starting location.");
+          return;
+        }
+        if (interests.length === 0) {
+          setError("Please select at least one travel interest.");
+          return;
+        }
+        setError("");
+        setLoading(true);
+        try {
+          const formattedProfiles =
+            enableGroupMode && Number(travellers) >= 2
+              ? profiles.map((p) => ({
+                  name: p.name.trim() || "Traveler",
+                  weight: 1.0,
+                  interests: p.interests.length ? p.interests : interests,
+                  restrictions: [],
+                  vetoed_tags: p.vetoed_tags
+                    .split(",")
+                    .map((v) => v.trim())
+                    .filter(Boolean),
+                }))
+              : [];
+
+          const res = await fetch("/api/plan", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              starting_location: startingLocation.trim(),
+              destination: destination.trim() || null,
+              days: Number(days),
+              travellers: Number(travellers),
+              total_budget: Number(totalBudget),
+              interests,
+              transport_preference: transportPref,
+              accommodation_preference: accommodationPref,
+              travel_month: travelMonth === "Flexible" ? null : travelMonth,
+              dietary_preferences: dietaryPref,
+              additional_notes: notes.trim(),
+              traveler_profiles: formattedProfiles,
+            }),
+          });
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.detail || `Server error (${res.status})`);
+          }
+          const data = await res.json();
+          setPlan(data);
+          setLockedActivities([]);
+          setActiveTab("itinerary");
+        } catch (err) {
+          setError(err.message || "Failed to generate travel plan.");
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      const handleSimulateRecovery = async (e) => {
+        e.preventDefault();
+        if (!plan) return;
+        setRecovering(true);
+        setError("");
+        try {
+          const res = await fetch("/api/recover", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              plan,
+              scenario: {
+                scenario_type: scenarioType,
+                severity_value: Number(severityValue),
+                target_name: targetName.trim(),
+                locked_activity_names: lockedActivities,
+              },
+            }),
+          });
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.detail || `Recovery failed (${res.status})`);
+          }
+          const updated = await res.json();
+          setPlan(updated);
+        } catch (err) {
+          setError(err.message || "Disruption recovery failed.");
+        } finally {
+          setRecovering(false);
+        }
+      };
+
+      const riskBadgeColor = (risk) => {
+        if (risk === "LOW") return "bg-emerald-100 text-emerald-800 border-emerald-200";
+        if (risk === "MODERATE") return "bg-amber-100 text-amber-800 border-amber-200";
+        return "bg-rose-100 text-rose-800 border-rose-200";
+      };
+
+      return (
+        <div className="min-h-screen flex flex-col">
+          {/* Header */}
+          <header className="sticky top-0 z-30 bg-slate-900 text-white border-b border-slate-800 shadow-sm">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-indigo-600 flex items-center justify-center font-bold text-lg shadow">
+                  🧭
+                </div>
+                <div>
+                  <h1 className="text-lg font-bold tracking-tight flex items-center gap-2">
+                    TRIPWISE
+                    <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-400/30">
+                      Multi-Agent AI Engine
+                    </span>
+                  </h1>
+                  <p className="text-xs text-slate-400 hidden sm:block">
+                    Fairness Negotiation • Uncertainty Budgeting • Minimal-Change Disruption Recovery
+                  </p>
+                </div>
+              </div>
+              <div className="hidden md:flex items-center gap-4 text-xs text-slate-300">
+                <span>⚡ LangGraph + Gemini</span>
+                <span>📐 Google OR-Tools</span>
+              </div>
+            </div>
+          </header>
+
+          {/* Main */}
+          <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+            <form
+              onSubmit={handleGenerate}
+              className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 space-y-6"
+            >
+              <div className="border-b border-slate-100 pb-4">
+                <h2 className="text-lg font-semibold text-slate-900">Configure Trip & Group Parameters</h2>
+                <p className="text-sm text-slate-500">
+                  Hybrid neuro-symbolic planning with deterministic budget caps and spatial optimization
+                </p>
+              </div>
+
+              {/* Row 1 */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">
+                    Starting Location *
+                  </label>
+                  <input
+                    type="text"
+                    value={startingLocation}
+                    onChange={(e) => setStartingLocation(e.target.value)}
+                    placeholder="e.g. Visakhapatnam"
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-indigo-500 outline-none"
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">
+                    Destination (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={destination}
+                    onChange={(e) => setDestination(e.target.value)}
+                    placeholder="Leave blank for AI discovery"
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:border-indigo-500 outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">
+                      Days *
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={days}
+                      onChange={(e) => setDays(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:border-indigo-500 outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">
+                      Travellers *
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={20}
+                      value={travellers}
+                      onChange={(e) => setTravellers(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:border-indigo-500 outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">
+                    Total Budget (₹ INR) *
+                  </label>
+                  <input
+                    type="number"
+                    min={1000}
+                    step={500}
+                    value={totalBudget}
+                    onChange={(e) => setTotalBudget(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:border-indigo-500 outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Row 2 */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">
+                    Travel Month
+                  </label>
+                  <select
+                    value={travelMonth}
+                    onChange={(e) => setTravelMonth(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:border-indigo-500 outline-none"
+                  >
+                    {MONTHS.map((m) => (
+                      <option key={m} value={m}>{m}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">
+                    Transport Mode
+                  </label>
+                  <select
+                    value={transportPref}
+                    onChange={(e) => setTransportPref(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:border-indigo-500 outline-none"
+                  >
+                    {["Any", "Train", "Flight", "Bus", "Road / Car"].map((t) => (
+                      <option key={t} value={t}>{t}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">
+                    Accommodation Tier
+                  </label>
+                  <select
+                    value={accommodationPref}
+                    onChange={(e) => setAccommodationPref(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:border-indigo-500 outline-none"
+                  >
+                    {["Budget", "Mid-range", "Luxury"].map((tier) => (
+                      <option key={tier} value={tier}>{tier}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1.5">
+                    Dietary Preference
+                  </label>
+                  <select
+                    value={dietaryPref}
+                    onChange={(e) => setDietaryPref(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm bg-white focus:border-indigo-500 outline-none"
+                  >
+                    {["No restrictions", "Vegetarian", "Vegan", "Halal", "Jain", "Seafood Lover"].map((d) => (
+                      <option key={d} value={d}>{d}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Interest Chips */}
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-2">
+                  Primary Group Interests *
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {INTEREST_OPTIONS.map((item) => {
+                    const active = interests.includes(item);
+                    return (
+                      <button
+                        type="button"
+                        key={item}
+                        onClick={() => toggleMainInterest(item)}
+                        className={`px-3.5 py-1.5 rounded-full text-xs font-medium border transition ${
+                          active
+                            ? "bg-indigo-600 text-white border-indigo-600 shadow-sm"
+                            : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                        }`}
+                      >
+                        {item}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Group Profiles */}
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-4">
+                <div className="flex items-center justify-between">
+                  <label className="flex items-center gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={enableGroupMode}
+                      onChange={(e) => setEnableGroupMode(e.target.checked)}
+                      className="w-4 h-4 rounded text-indigo-600"
+                    />
+                    <span className="text-sm font-semibold text-slate-800">
+                      🤝 TRIPWISE Group Preference Negotiation & Hard Vetoes
+                    </span>
+                  </label>
+                  {enableGroupMode && (
+                    <button
+                      type="button"
+                      onClick={addTraveler}
+                      className="text-xs font-semibold text-indigo-600 hover:text-indigo-700"
+                    >
+                      + Add Traveler
+                    </button>
+                  )}
+                </div>
+
+                {enableGroupMode && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {profiles.map((prof, idx) => (
+                      <div key={idx} className="bg-white rounded-xl border border-slate-200 p-3.5 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <input
+                            type="text"
+                            value={prof.name}
+                            onChange={(e) => updateProfile(idx, "name", e.target.value)}
+                            className="text-sm font-semibold text-slate-900 border-b border-transparent focus:border-indigo-500 outline-none"
+                          />
+                          {profiles.length > 2 && (
+                            <button
+                              type="button"
+                              onClick={() => removeTraveler(idx)}
+                              className="text-xs text-rose-600 hover:underline"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {INTEREST_OPTIONS.map((tag) => {
+                            const sel = prof.interests.includes(tag);
+                            return (
+                              <button
+                                type="button"
+                                key={tag}
+                                onClick={() => toggleProfileInterest(idx, tag)}
+                                className={`px-2 py-0.5 rounded text-[11px] font-medium border ${
+                                  sel
+                                    ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                                    : "bg-slate-50 text-slate-500 border-slate-200"
+                                }`}
+                              >
+                                {tag}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <input
+                          type="text"
+                          value={prof.vetoed_tags}
+                          onChange={(e) => updateProfile(idx, "vetoed_tags", e.target.value)}
+                          placeholder="Hard vetoed tags (e.g. water_sports, trekking)"
+                          className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-700 focus:border-rose-400 outline-none"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-2">
+                <input
+                  type="text"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Optional notes (e.g., relaxed mornings, beachside stay, kid-friendly)..."
+                  className="w-full sm:flex-1 rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-indigo-500"
+                />
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white font-semibold text-sm shadow-sm transition cursor-pointer"
+                >
+                  {loading ? "⏳ Coordinating Agents..." : "✨ Generate TRIPWISE Plan"}
+                </button>
+              </div>
+            </form>
+
+            {error && (
+              <div className="rounded-xl bg-rose-50 border border-rose-200 p-4 text-rose-800 text-sm">
+                <p className="font-semibold">Execution Notice</p>
+                <p>{error}</p>
+              </div>
+            )}
+
+            {plan && (
+              <div className="space-y-6">
+                {/* KPI Cards */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                  <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+                    <p className="text-xs font-medium text-slate-500">Resolved Destination</p>
+                    <p className="text-xl font-bold text-slate-900 mt-1">📍 {plan.resolved_destination}</p>
+                    <p className="text-xs text-slate-500 mt-1">
+                      {plan.request.days} Days • {plan.request.travellers} Travellers
+                    </p>
+                  </div>
+
+                  <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+                    <p className="text-xs font-medium text-slate-500">Estimated Total Cost</p>
+                    <p className="text-xl font-bold text-slate-900 mt-1">
+                      ₹{Number(plan.expense_summary.total_estimated_cost).toLocaleString()}
+                    </p>
+                    <p
+                      className={`text-xs font-medium mt-1 ${
+                        plan.expense_summary.within_budget ? "text-emerald-600" : "text-rose-600"
+                      }`}
+                    >
+                      {plan.expense_summary.within_budget
+                        ? `₹${Number(plan.expense_summary.remaining_or_overrun).toLocaleString()} within spendable cap`
+                        : `₹${Math.abs(Number(plan.expense_summary.remaining_or_overrun)).toLocaleString()} overrun`}
+                    </p>
+                  </div>
+
+                  <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+                    <p className="text-xs font-medium text-slate-500">Group Fairness (Jain's)</p>
+                    <p className="text-xl font-bold text-indigo-600 mt-1">
+                      {plan.negotiation_output ? plan.negotiation_output.jains_fairness_index.toFixed(3) : "1.000"}
+                    </p>
+                    <p className="text-xs text-slate-500 mt-1">
+                      {plan.negotiation_output?.vetoed_activities?.length || 0} hard vetoes enforced
+                    </p>
+                  </div>
+
+                  <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+                    <p className="text-xs font-medium text-slate-500">Cost Uncertainty Risk</p>
+                    <div className="mt-1.5">
+                      <span
+                        className={`px-2.5 py-0.5 rounded-full text-xs font-bold border ${riskBadgeColor(
+                          plan.uncertainty_report?.risk_level
+                        )}`}
+                      >
+                        {plan.uncertainty_report?.risk_level || "LOW"}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-500 mt-1.5">
+                      Max bound: ₹{Number(plan.uncertainty_report?.total_max_cost || 0).toLocaleString()}
+                    </p>
+                  </div>
+
+                  <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
+                    <p className="text-xs font-medium text-slate-500">OR-Tools Transit Path</p>
+                    <p className="text-xl font-bold text-slate-900 mt-1">
+                      {plan.route_metrics?.optimized_transit_km ?? 0} km
+                    </p>
+                    <p className="text-xs text-emerald-600 font-medium mt-1">
+                      Saved {plan.route_metrics?.distance_saved_km ?? 0} km via TSP
+                    </p>
+                  </div>
+                </div>
+
+                {/* Execution Trace */}
+                <div className="bg-slate-900 text-slate-200 rounded-2xl p-4">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-indigo-400 mb-2.5">
+                    LangGraph Multi-Agent Execution Trace
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {plan.execution_trace.map((step, i) => (
+                      <span
+                        key={i}
+                        className="text-xs bg-slate-800 border border-slate-700 px-3 py-1 rounded-full"
+                      >
+                        ✅ {step}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Tabs */}
+                <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-2">
+                  {[
+                    { id: "itinerary", label: "🗓️ Day-wise Itinerary" },
+                    { id: "fairness", label: "🤝 Group Fairness & Vetoes" },
+                    { id: "budget", label: "📊 Uncertainty Budget" },
+                    { id: "recovery", label: "🛡️ Disruption Recovery Simulator" },
+                    { id: "logistics", label: "🚆 Transport, Stay & Weather" },
+                  ].map((t) => (
+                    <button
+                      key={t.id}
+                      onClick={() => setActiveTab(t.id)}
+                      className={`px-4 py-2 rounded-xl text-sm font-medium transition cursor-pointer ${
+                        activeTab === t.id
+                          ? "bg-indigo-600 text-white shadow-sm"
+                          : "bg-white text-slate-600 hover:bg-slate-100 border border-slate-200"
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* TAB 1: Itinerary */}
+                {activeTab === "itinerary" && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between text-xs text-slate-500">
+                      <span>Lock any confirmed stop to protect it during disruption simulations.</span>
+                      <span className="font-mono bg-slate-200/70 px-2 py-0.5 rounded">
+                        source: {plan.itinerary_output.data_source}
+                      </span>
+                    </div>
+                    {plan.itinerary_output.days.map((day) => (
+                      <div key={day.day} className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                        <div className="bg-slate-50 px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <span className="text-xs font-bold uppercase tracking-wider text-indigo-600">
+                              Day {day.day} • Zone: {day.area_focus}
+                            </span>
+                            <h3 className="text-base font-bold text-slate-900">{day.theme}</h3>
+                          </div>
+                          <span className="text-sm font-semibold text-slate-700 bg-white px-3 py-1 rounded-lg border border-slate-200">
+                            Est. ₹{Number(day.estimated_day_cost).toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="p-6 space-y-4">
+                          {day.activities.map((act, idx) => {
+                            const isLocked = lockedActivities.includes(act.place_name);
+                            return (
+                              <div
+                                key={idx}
+                                className={`flex flex-col sm:flex-row sm:items-start justify-between gap-3 p-4 rounded-xl border ${
+                                  isLocked ? "bg-indigo-50/50 border-indigo-200" : "bg-slate-50/60 border-slate-200/80"
+                                }`}
+                              >
+                                <div className="space-y-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-xs font-bold px-2.5 py-0.5 rounded-md bg-indigo-100 text-indigo-800">
+                                      {act.time_slot}
+                                    </span>
+                                    <h4 className="font-semibold text-slate-900">{act.place_name}</h4>
+                                    <span className="text-xs text-slate-500">({act.area})</span>
+                                  </div>
+                                  <p className="text-sm text-slate-600">{act.description}</p>
+                                  <p className="text-xs text-slate-500">
+                                    Duration: {act.estimated_duration_hours} hrs • Est. Cost: ₹
+                                    {Number(act.estimated_cost_total).toLocaleString()}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleLockActivity(act.place_name)}
+                                  className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-medium border transition cursor-pointer ${
+                                    isLocked
+                                      ? "bg-indigo-600 text-white border-indigo-600"
+                                      : "bg-white text-slate-600 border-slate-300 hover:bg-slate-100"
+                                  }`}
+                                >
+                                  {isLocked ? "🔒 Locked" : "🔓 Lock Stop"}
+                                </button>
+                              </div>
+                            );
+                          })}
+                          {day.recommended_restaurants?.length > 0 && (
+                            <div className="pt-2 text-xs text-slate-600 flex flex-wrap items-center gap-2">
+                              <span className="font-semibold text-slate-800">🍽️ Local Dining Picks:</span>
+                              {day.recommended_restaurants.map((r, i) => (
+                                <span
+                                  key={i}
+                                  className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-900 border border-amber-200"
+                                >
+                                  {r}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* TAB 2: Group Fairness */}
+                {activeTab === "fairness" && plan.negotiation_output && (
+                  <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-6 shadow-sm">
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+                      <div>
+                        <h3 className="text-lg font-bold text-slate-900">
+                          Multi-Traveler Preference Negotiation & Fairness
+                        </h3>
+                        <p className="text-sm text-slate-600">{plan.negotiation_output.negotiation_summary}</p>
+                      </div>
+                      <div className="px-4 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-right">
+                        <p className="text-xs font-medium text-indigo-700">Jain's Fairness Index</p>
+                        <p className="text-2xl font-bold text-indigo-900">
+                          {plan.negotiation_output.jains_fairness_index.toFixed(4)}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                      <div className="space-y-3">
+                        <h4 className="text-sm font-bold text-slate-800">Individual Satisfaction Scores</h4>
+                        {Object.entries(plan.negotiation_output.individual_satisfaction || {}).map(([name, score]) => (
+                          <div key={name} className="space-y-1">
+                            <div className="flex justify-between text-xs font-medium">
+                              <span>{name}</span>
+                              <span>{(Number(score) * 100).toFixed(1)}%</span>
+                            </div>
+                            <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                              <div
+                                className="h-full bg-indigo-600 rounded-full"
+                                style={{ width: `${Math.min(100, Number(score) * 100)}%` }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      <div className="space-y-3">
+                        <h4 className="text-sm font-bold text-slate-800">Excluded Hard-Vetoed Activities</h4>
+                        {plan.negotiation_output.vetoed_activities?.length > 0 ? (
+                          plan.negotiation_output.vetoed_activities.map((v, i) => (
+                            <div key={i} className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900">
+                              <p className="font-semibold line-through">{v.activity_name}</p>
+                              <p className="text-rose-700 mt-0.5">{v.explanation}</p>
+                            </div>
+                          ))
+                        ) : (
+                          <p className="text-xs text-slate-500">No activities violated group vetoes.</p>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 3: Uncertainty Budget */}
+                {activeTab === "budget" && plan.uncertainty_report && (
+                  <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-6 shadow-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
+                      <div>
+                        <h3 className="text-lg font-bold text-slate-900">
+                          Deterministic Three-Point Cost Uncertainty Envelope
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          Exact interval arithmetic with 5% protected emergency reserve (₹
+                          {Number(plan.uncertainty_report.emergency_reserve).toLocaleString()})
+                        </p>
+                      </div>
+                      <span
+                        className={`px-3 py-1 rounded-full text-xs font-bold border ${riskBadgeColor(
+                          plan.uncertainty_report.risk_level
+                        )}`}
+                      >
+                        OVERRUN RISK: {plan.uncertainty_report.risk_level}
+                      </span>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-sm">
+                        <thead>
+                          <tr className="border-b border-slate-200 text-xs uppercase text-slate-500">
+                            <th className="py-2.5 px-3">Category</th>
+                            <th className="py-2.5 px-3">Optimistic Min</th>
+                            <th className="py-2.5 px-3">Expected Cost</th>
+                            <th className="py-2.5 px-3">Worst-Case Max</th>
+                            <th className="py-2.5 px-3">Upside Spread</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {plan.uncertainty_report.category_intervals.map((row) => (
+                            <tr key={row.category}>
+                              <td className="py-3 px-3 font-semibold text-slate-900">{row.category}</td>
+                              <td className="py-3 px-3 text-emerald-700">₹{Number(row.min_cost).toLocaleString()}</td>
+                              <td className="py-3 px-3 font-medium">₹{Number(row.expected_cost).toLocaleString()}</td>
+                              <td className="py-3 px-3 text-rose-700 font-medium">₹{Number(row.max_cost).toLocaleString()}</td>
+                              <td className="py-3 px-3 text-xs text-slate-500">+{row.volatility_pct}%</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                        Deterministic Risk Mitigation Actions
+                      </h4>
+                      {plan.uncertainty_report.mitigation_suggestions.map((msg, i) => (
+                        <p key={i} className="text-sm text-slate-700">→ {msg}</p>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 4: Disruption Recovery */}
+                {activeTab === "recovery" && (
+                  <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-6 shadow-sm">
+                    <div>
+                      <h3 className="text-lg font-bold text-slate-900">
+                        What-If Disruption & Minimal-Change Recovery Simulator
+                      </h3>
+                      <p className="text-sm text-slate-500">
+                        Simulates real-world shocks, repairs only invalidated activities, re-runs Google OR-Tools, and preserves locked stops ({lockedActivities.length} locked).
+                      </p>
+                    </div>
+                    <form
+                      onSubmit={handleSimulateRecovery}
+                      className="grid grid-cols-1 md:grid-cols-4 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-200"
+                    >
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600 mb-1">Disruption Scenario</label>
+                        <select
+                          value={scenarioType}
+                          onChange={(e) => setScenarioType(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                        >
+                          <option value="heavy_rainfall">Heavy Rainfall</option>
+                          <option value="transport_price_surge">Transport Price Surge (+%)</option>
+                          <option value="attraction_closure">Attraction Closure</option>
+                          <option value="reduced_budget">Reduced Available Budget (₹)</option>
+                          <option value="group_size_change">Change in Group Size (Pax)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600 mb-1">Severity Value</label>
+                        <input
+                          type="number"
+                          step="0.05"
+                          value={severityValue}
+                          onChange={(e) => setSeverityValue(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600 mb-1">Closed Attraction (Optional)</label>
+                        <input
+                          type="text"
+                          value={targetName}
+                          onChange={(e) => setTargetName(e.target.value)}
+                          placeholder="Leave blank for auto-target"
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                        />
+                      </div>
+                      <div className="flex items-end">
+                        <button
+                          type="submit"
+                          disabled={recovering}
+                          className="w-full px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-semibold text-sm transition cursor-pointer"
+                        >
+                          {recovering ? "Recovering..." : "⚡ Simulate & Recover"}
+                        </button>
+                      </div>
+                    </form>
+
+                    {plan.recovery_report && (
+                      <div className="space-y-4">
+                        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-4">
+                          <p className="text-sm font-bold text-emerald-900">{plan.recovery_report.recovery_summary}</p>
+                          <div className="text-right">
+                            <p className="text-xs text-emerald-700 font-medium">Itinerary Preservation Rate (IPR)</p>
+                            <p className="text-2xl font-bold text-emerald-900">
+                              {plan.recovery_report.itinerary_preservation_rate.toFixed(1)}%
+                            </p>
+                          </div>
+                        </div>
+                        {plan.recovery_report.actions_taken?.length > 0 && (
+                          <div className="space-y-2">
+                            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                              Minimal-Change Modification Log
+                            </h4>
+                            {plan.recovery_report.actions_taken.map((act, i) => (
+                              <div
+                                key={i}
+                                className="p-3 rounded-xl border border-slate-200 bg-slate-50 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                              >
+                                <div>
+                                  <span className="font-bold text-indigo-600">Day {act.day}: </span>
+                                  <span className="line-through text-slate-500">{act.original_activity}</span> →{" "}
+                                  <span className="font-semibold text-slate-900">{act.replacement_activity}</span>
+                                  <p className="text-slate-600 mt-0.5">{act.reason}</p>
+                                </div>
+                                <span className="font-mono font-semibold text-slate-700">
+                                  {act.cost_delta >= 0 ? `+₹${act.cost_delta}` : `-₹${Math.abs(act.cost_delta)}`}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 5: Logistics */}
+                {activeTab === "logistics" && (
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-sm">
+                      <h3 className="font-bold text-slate-900">🚆 Transportation</h3>
+                      {plan.transport_output.options.map((opt, idx) => (
+                        <div
+                          key={idx}
+                          className={`p-3.5 rounded-xl border text-xs space-y-1 ${
+                            idx === plan.transport_output.recommended_option_index
+                              ? "border-indigo-400 bg-indigo-50/40"
+                              : "border-slate-200"
+                          }`}
+                        >
+                          <p className="font-bold text-slate-900">{opt.mode} — {opt.operator_or_route}</p>
+                          <p className="text-slate-600">
+                            Duration: {opt.estimated_duration} • Est. ₹{Number(opt.estimated_total_cost).toLocaleString()}
+                          </p>
+                          <p className="text-slate-500">{opt.pros}</p>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-sm">
+                      <h3 className="font-bold text-slate-900">🏨 Accommodation</h3>
+                      {plan.accommodation_output.options.map((stay, idx) => (
+                        <div
+                          key={idx}
+                          className={`p-3.5 rounded-xl border text-xs space-y-1 ${
+                            idx === plan.accommodation_output.recommended_option_index
+                              ? "border-indigo-400 bg-indigo-50/40"
+                              : "border-slate-200"
+                          }`}
+                        >
+                          <p className="font-bold text-slate-900">{stay.name} ({stay.category})</p>
+                          <p className="text-slate-600">
+                            Area: {stay.area} • Total Stay: ₹{Number(stay.estimated_total_cost).toLocaleString()}
+                          </p>
+                          <p className="text-slate-500">{stay.highlights?.join(", ")}</p>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-sm">
+                      <h3 className="font-bold text-slate-900">🌦️ Weather & Backups</h3>
+                      <div className="p-3.5 rounded-xl bg-amber-50/60 border border-amber-200 text-xs space-y-1.5">
+                        <p className="font-semibold text-slate-900">
+                          {plan.weather_output.expected_condition} ({plan.weather_output.temperature_range_c})
+                        </p>
+                        <p className="text-slate-600">{plan.weather_output.travel_advisory}</p>
+                        <p className="font-mono text-[11px] text-slate-500">source: {plan.weather_output.data_source}</p>
+                      </div>
+                      <div className="space-y-1.5">
+                        <p className="text-xs font-bold text-slate-700">Indoor Backup Alternatives:</p>
+                        {plan.weather_output.indoor_backup_ideas.map((idea, i) => (
+                          <p key={i} className="text-xs text-slate-600">• {idea}</p>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </main>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById("root"));
+    root.render(<App />);
+  </script>
+</body>
+</html>
