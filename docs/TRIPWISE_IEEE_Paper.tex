@@ -15,16 +15,49 @@
 \def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
     T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
 
+% Helper macro to cleanly wrap 3 authors on row 1 and 2 centered authors on row 2
+\makeatletter
+\newcommand{\linebreakand}{%
+  \end{@IEEEauthorhalign}
+  \hfill\mbox{}\par
+  \mbox{}\hfill\begin{@IEEEauthorhalign}
+}
+\makeatother
+
 \begin{document}
 
 \title{TRIPWISE: A Fairness-Aware, Uncertainty-Resilient Neuro-Symbolic Multi-Agent Framework for Personalized Group Travel Planning}
 
 \author{
-\IEEEauthorblockN{Sk. Abdul Razaq, K. Snehalatha, K. Sirisha, S. Seshagiri, and T. Sai Sindhuja}
-\IEEEauthorblockA{\textit{Department of Computer Science and Engineering (AI \& ML)} \\
-\textit{Gayatri Vidya Parishad College of Engineering (Autonomous)}\\
-Visakhapatnam, Andhra Pradesh, India \\
-\{323103382052, 323103382022, 323103382025, 323103382051\}@gvpce.ac.in}
+\IEEEauthorblockN{Ms. T. Sai Sindhuja}
+\IEEEauthorblockA{\textit{Assistant Professor} \\
+\textit{GVPCE(A)}\\
+Visakhapatnam, India \\
+saisindhuja2@gmail.com}
+\and
+\IEEEauthorblockN{K. Snehalatha}
+\IEEEauthorblockA{\textit{Computer Science and Engineering} \\
+\textit{(AIML) GVPCE(A)}\\
+Visakhapatnam, India \\
+323103382022@gvpce.ac.in}
+\and
+\IEEEauthorblockN{K. Sirisha}
+\IEEEauthorblockA{\textit{Computer Science and Engineering} \\
+\textit{(AIML) GVPCE(A)}\\
+Visakhapatnam, India \\
+323103382025@gvpce.ac.in}
+\linebreakand
+\IEEEauthorblockN{S. Seshagiri}
+\IEEEauthorblockA{\textit{Computer Science and Engineering} \\
+\textit{(AIML) GVPCE(A)}\\
+Visakhapatnam, India \\
+323103382051@gvpce.ac.in}
+\and
+\IEEEauthorblockN{Sk. Abdul Razaq}
+\IEEEauthorblockA{\textit{Computer Science and Engineering} \\
+\textit{(AIML) GVPCE(A)}\\
+Visakhapatnam, India \\
+323103382052@gvpce.ac.in}
 }
 
 \maketitle
@@ -60,7 +93,7 @@ Group Recommender Systems (GRS) synthesize items for multiple users with diverge
 In combinatorial scheduling, re-optimizing a disrupted plan from scratch incurs high cognitive and logistical switching costs. Minimal-perturbation scheduling \cite{bartak2008minimal} frames recovery as minimizing edit distance from a reference schedule subject to newly imposed constraints. Similarly, three-point interval estimation $[C_{\min}, C_{\text{exp}}, C_{\max}]$ provides deterministic risk bounds without requiring fragile historical probability distributions.
 
 \section{System Architecture and Mathematical Models}
-TRIPWISE orchestrates nine specialized nodes over a shared typed state $\mathcal{S}$ inside a directed \textbf{LangGraph} state machine (`Budget` $\rightarrow$ `Destination` $\rightarrow$ `Group Negotiator` $\rightarrow$ `Weather` $\rightarrow$ `Transport` $\rightarrow$ `Accommodation` $\rightarrow$ `Itinerary` $\rightarrow$ `OR-Tools TSP` $\rightarrow$ `Review & Uncertainty`), incorporating a conditional replanning edge when deterministic constraints fail.
+TRIPWISE orchestrates nine specialized nodes over a shared typed state $\mathcal{S}$ inside a directed \textbf{LangGraph} state machine (\texttt{Budget} $\rightarrow$ \texttt{Destination} $\rightarrow$ \texttt{Group Negotiator} $\rightarrow$ \texttt{Weather} $\rightarrow$ \texttt{Transport} $\rightarrow$ \texttt{Accommodation} $\rightarrow$ \texttt{Itinerary} $\rightarrow$ \texttt{OR-Tools TSP} $\rightarrow$ \texttt{Review \& Uncertainty}), incorporating a conditional replanning edge when deterministic constraints fail.
 
 \subsection{Group Preference Negotiation and Fairness}
 Let $T = \{t_1, t_2, \dots, t_m\}$ denote a group of $m$ travelers and $A = \{a_1, a_2, \dots, a_n\}$ denote candidate activities. Each traveler $t_i \in T$ specifies a normalized influence weight $w_i > 0$ ($\sum_{i=1}^m w_i = 1$), a preference vector $\mathbf{p}_i \in \{0, 1\}^K$ over $K=8$ tourism categories, and a hard veto tag set $V_i$.
