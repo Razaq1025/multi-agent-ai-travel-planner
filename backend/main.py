@@ -3,6 +3,7 @@ import json
 import os
 from typing import Any, Dict
 
+from services.live_apis import convert_currency
 from services.rag_service import retrieve_travel_context
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
@@ -180,3 +181,14 @@ def get_saved_trips(limit: int = 10):
 @app.get("/api/rag/search")
 def search_travel_knowledge(query: str, top_k: int = 2):
     return {"query": query, "results": retrieve_travel_context(query=query, top_k=top_k)}
+
+
+@app.get("/api/fx")
+def convert_trip_currency(amount: float, from_curr: str = "INR", to_curr: str = "USD"):
+    result = convert_currency(amount=amount, from_curr=from_curr, to_curr=to_curr)
+    if not result:
+        raise HTTPException(
+            status_code=503,
+            detail="Live currency conversion unavailable (set EXCHANGERATE_API_KEY in .env).",
+        )
+    return result

@@ -1,41 +1,31 @@
-from services.external_apis import fetch_weather_data
-from utils.llm import generate_structured
+from services.live_apis import fetch_live_weather
 from utils.schemas import TripRequest, WeatherSummary
 
 
-SYSTEM_INSTRUCTION = (
-    "You are a Weather & Travel Risk Specialist Agent. "
-    "Using the provided weather feed context, deliver realistic weather expectations, "
-    "temperature ranges in Celsius, practical packing/safety advisories, and concrete "
-    "indoor backup activities. Preserve the exact data_source passed in the prompt."
-)
-
-
 def run_weather_agent(request: TripRequest, resolved_destination: str) -> WeatherSummary:
-    """
-    Retrieves weather feed data (live OpenWeatherMap if configured, else mock_api)
-    and synthesizes travel advisories + indoor backup alternatives.
-    """
-    month_info = request.travel_month or "upcoming travel dates (general seasonal overview)"
-    feed = fetch_weather_data(resolved_destination, request.travel_month)
-    source_tag = feed["data_source"]
+    live = fetch_live_weather(resolved_destination)
+    if live:
+        return WeatherSummary(
+            expected_condition=live["expected_condition"],
+            temperature_range_c=live["temperature_range_c"],
+            travel_advisory=live["travel_advisory"],
+            indoor_backup_ideas=[
+                f"{resolved_destination} City Heritage Museum & Art Gallery",
+                f"Local Culinary & Handicrafts Cultural Center in {resolved_destination}",
+                f"Covered Historic Market & Café Walk in {resolved_destination}",
+            ],
+            data_source=live["data_source"],
+        )
 
-    prompt = (
-        f"Destination: {resolved_destination}\n"
-        f"Travel Month / Period: {month_info}\n"
-        f"Trip Duration: {request.days} days\n"
-        f"Traveller Interests: {', '.join(request.interests)}\n"
-        f"External Weather Feed ({feed['provider']}): {feed['summary']} | "
-        f"Range: {feed['temperature_range_c']}\n\n"
-        "Provide expected weather conditions, temperature range in °C, a travel advisory, "
-        "and 3-4 specific indoor backup ideas in case of rain or extreme heat. "
-        f"Set data_source to '{source_tag}'."
+    month = request.travel_month or "Seasonal"
+    return WeatherSummary(
+        expected_condition=f"Pleasant {month} Climate",
+        temperature_range_c="22°C – 31°C",
+        travel_advisory="Carry sun protection, hydration, and a light rain layer for evening breezes.",
+        indoor_backup_ideas=[
+            f"{resolved_destination} State Museum & Cultural Gallery",
+            f"Traditional Spice & Handicraft Emporium in {resolved_destination}",
+            f"Local Heritage Café & Indoor Performing Arts Center",
+        ],
+        data_source="mock_api",
     )
-
-    result = generate_structured(
-        prompt=prompt,
-        response_schema=WeatherSummary,
-        system_instruction=SYSTEM_INSTRUCTION,
-    )
-    result.data_source = source_tag
-    return result

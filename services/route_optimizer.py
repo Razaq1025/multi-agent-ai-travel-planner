@@ -3,6 +3,7 @@ from typing import Dict, List, Tuple
 from ortools.constraint_solver import pywrapcp, routing_enums_pb2
 
 from services.external_apis import fetch_place_coordinates
+from services.live_apis import geocode_place
 from utils.schemas import ActivityItem, DayItinerary
 
 
@@ -79,7 +80,6 @@ def _solve_open_tsp_ortools(dist_matrix: List[List[int]]) -> List[int]:
 
     return ordered_nodes if len(ordered_nodes) == n else list(range(n))
 
-day_routes: Dict[str, List[Dict[str, object]]] = {}
 
 def optimize_itinerary_routes(
     destination: str,
@@ -90,6 +90,7 @@ def optimize_itinerary_routes(
     and returns the reordered DayItinerary list along with optimization metrics.
     """
     optimized_days: List[DayItinerary] = []
+    day_routes: Dict[str, List[Dict[str, object]]] = {}
     total_original_m = 0
     total_optimized_m = 0
     coord_source = "mock_api"
@@ -104,6 +105,16 @@ def optimize_itinerary_routes(
         coord_payload = fetch_place_coordinates(destination, place_names)
         coord_source = str(coord_payload["data_source"])
         coords = coord_payload["places"]
+
+        live_hits = 0
+        for idx, place_name in enumerate(place_names):
+            live_coord = geocode_place(place_name, destination)
+            if live_coord:
+                coords[idx]["lat"] = live_coord["lat"]
+                coords[idx]["lng"] = live_coord["lng"]
+                live_hits += 1
+        if live_hits > 0:
+            coord_source = "live_api"
 
         n = len(acts)
         dist_matrix = [
@@ -143,13 +154,17 @@ def optimize_itinerary_routes(
         optimized_days.append(updated_day)
 
         day_routes[str(day.day)] = [
-        {
-        "place_name": acts[old_idx].place_name,
-        "time_slot": TIME_SLOT_ORDER[new_idx] if new_idx < len(TIME_SLOT_ORDER) else acts[old_idx].time_slot,
-        "lat": coords[old_idx]["lat"],
-        "lng": coords[old_idx]["lng"],
-        }
-        for new_idx, old_idx in enumerate(best_order)
+            {
+                "place_name": acts[old_idx].place_name,
+                "time_slot": (
+                    TIME_SLOT_ORDER[new_idx]
+                    if new_idx < len(TIME_SLOT_ORDER)
+                    else acts[old_idx].time_slot
+                ),
+                "lat": coords[old_idx]["lat"],
+                "lng": coords[old_idx]["lng"],
+            }
+            for new_idx, old_idx in enumerate(best_order)
         ]
 
     saved_km = round(max(0, total_original_m - total_optimized_m) / 1000.0, 2)
