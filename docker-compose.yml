@@ -1,0 +1,38 @@
+services:
+  app:
+    build: .
+    container_name: tripwise-app
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgresql://tripwise:tripwise_pass@db:5432/tripwise_db
+      - REDIS_URL=redis://redis:6379/0
+    depends_on:
+      - db
+      - redis
+    restart: unless-stopped
+
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: tripwise-postgres
+    environment:
+      POSTGRES_USER: tripwise
+      POSTGRES_PASSWORD: tripwise_pass
+      POSTGRES_DB: tripwise_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: tripwise-redis
+    ports:
+      - "6379:6379"
+    restart: unless-stopped
+
+volumes:
+  pgdata:

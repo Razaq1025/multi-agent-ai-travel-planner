@@ -8,12 +8,18 @@
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+  />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/axios/dist/axios.min.js"></script>
 </head>
 <body class="bg-slate-50 text-slate-900 antialiased">
   <div id="root"></div>
 
   <script type="text/babel">
-    const { useState } = React;
+    const { useState, useEffect, useRef } = React;
 
     const INTEREST_OPTIONS = [
       "Beaches",
@@ -30,6 +36,64 @@
       "Flexible", "January", "February", "March", "April", "May", "June",
       "July", "August", "September", "October", "November", "December",
     ];
+
+    function ItineraryMap({ dayRoutes, activeDay }) {
+      const mapContainerRef = useRef(null);
+      const mapInstanceRef = useRef(null);
+
+      useEffect(() => {
+        if (!mapContainerRef.current || !dayRoutes) return;
+        const stops = dayRoutes[String(activeDay)] || [];
+        if (stops.length === 0) return;
+
+        if (mapInstanceRef.current) {
+          mapInstanceRef.current.remove();
+          mapInstanceRef.current = null;
+        }
+
+        const map = L.map(mapContainerRef.current).setView([stops[0].lat, stops[0].lng], 12);
+        L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+          attribution: "&copy; OpenStreetMap contributors",
+        }).addTo(map);
+
+        const latLngs = [];
+        stops.forEach((stop, idx) => {
+          const point = [stop.lat, stop.lng];
+          latLngs.push(point);
+          L.marker(point)
+            .addTo(map)
+            .bindPopup(`<b>${idx + 1}. ${stop.place_name}</b><br/>${stop.time_slot}`);
+        });
+
+        if (latLngs.length > 1) {
+          L.polyline(latLngs, { color: "#4f46e5", weight: 4, opacity: 0.85 }).addTo(map);
+          map.fitBounds(L.latLngBounds(latLngs), { padding: [40, 40] });
+        }
+
+        mapInstanceRef.current = map;
+        return () => {
+          if (mapInstanceRef.current) {
+            mapInstanceRef.current.remove();
+            mapInstanceRef.current = null;
+          }
+        };
+      }, [dayRoutes, activeDay]);
+
+      return (
+        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2">
+          <div className="flex items-center justify-between">
+            <h4 className="text-sm font-bold text-slate-800">
+              🗺️ OR-Tools Optimized Route — Day {activeDay}
+            </h4>
+            <span className="text-xs text-slate-500">OpenStreetMap + Leaflet</span>
+          </div>
+          <div
+            ref={mapContainerRef}
+            className="w-full h-72 rounded-xl overflow-hidden border border-slate-200 z-0"
+          />
+        </div>
+      );
+    }
 
     function App() {
       const [startingLocation, setStartingLocation] = useState("Visakhapatnam");
@@ -55,6 +119,7 @@
       const [error, setError] = useState("");
       const [plan, setPlan] = useState(null);
       const [activeTab, setActiveTab] = useState("itinerary");
+      const [mapDay, setMapDay] = useState(1);
 
       const [scenarioType, setScenarioType] = useState("heavy_rainfall");
       const [severityValue, setSeverityValue] = useState(0.2);
@@ -159,6 +224,7 @@
           const data = await res.json();
           setPlan(data);
           setLockedActivities([]);
+          setMapDay(1);
           setActiveTab("itinerary");
         } catch (err) {
           setError(err.message || "Failed to generate travel plan.");
@@ -616,15 +682,38 @@
                   ))}
                 </div>
 
-                {/* TAB 1: Itinerary */}
+                {/* TAB 1: Itinerary & Interactive Leaflet Map */}
                 {activeTab === "itinerary" && (
                   <div className="space-y-4">
+                    {plan.route_metrics?.day_routes && (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap gap-2">
+                          {Object.keys(plan.route_metrics.day_routes).map((d) => (
+                            <button
+                              key={d}
+                              type="button"
+                              onClick={() => setMapDay(Number(d))}
+                              className={`px-3 py-1 rounded-lg text-xs font-semibold border cursor-pointer ${
+                                mapDay === Number(d)
+                                  ? "bg-indigo-600 text-white border-indigo-600"
+                                  : "bg-white text-slate-600 border-slate-200 hover:bg-slate-100"
+                              }`}
+                            >
+                              Day {d} Map
+                            </button>
+                          ))}
+                        </div>
+                        <ItineraryMap dayRoutes={plan.route_metrics.day_routes} activeDay={mapDay} />
+                      </div>
+                    )}
+
                     <div className="flex items-center justify-between text-xs text-slate-500">
                       <span>Lock any confirmed stop to protect it during disruption simulations.</span>
                       <span className="font-mono bg-slate-200/70 px-2 py-0.5 rounded">
                         source: {plan.itinerary_output.data_source}
                       </span>
                     </div>
+
                     {plan.itinerary_output.days.map((day) => (
                       <div key={day.day} className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                         <div className="bg-slate-50 px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">

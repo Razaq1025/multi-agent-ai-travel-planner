@@ -1,3 +1,6 @@
+import operator
+from typing import Annotated
+
 from services.uncertainty_budget import evaluate_from_agent_outputs
 
 from typing import Any, Dict, List, Optional, TypedDict
@@ -39,7 +42,7 @@ class TravelGraphState(TypedDict):
     review_report: Optional[ReviewReport]
     revision_count: int
     replan_feedback: str
-    execution_trace: List[str]
+    execution_trace: Annotated[List[str], operator.add]
 
 
 def budget_node(state: TravelGraphState) -> Dict[str, Any]:
@@ -196,10 +199,14 @@ def build_travel_graph():
     workflow.set_entry_point("budget")
     workflow.add_edge("budget", "destination")
     workflow.add_edge("destination", "negotiate_group")
+
+    # Parallel fan-out: independent agents run concurrently
     workflow.add_edge("negotiate_group", "weather")
-    workflow.add_edge("weather", "transport")
-    workflow.add_edge("transport", "accommodation")
-    workflow.add_edge("accommodation", "itinerary")
+    workflow.add_edge("negotiate_group", "transport")
+    workflow.add_edge("negotiate_group", "accommodation")
+
+    # Fan-in: itinerary waits for all three branches to finish
+    workflow.add_edge(["weather", "transport", "accommodation"], "itinerary")
     workflow.add_edge("itinerary", "optimize_routes")
     workflow.add_edge("optimize_routes", "review")
 
@@ -213,7 +220,6 @@ def build_travel_graph():
     )
 
     return workflow.compile()
-
 
 def run_multi_agent_planner(request: TripRequest) -> Dict[str, Any]:
     """

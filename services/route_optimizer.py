@@ -79,6 +79,7 @@ def _solve_open_tsp_ortools(dist_matrix: List[List[int]]) -> List[int]:
 
     return ordered_nodes if len(ordered_nodes) == n else list(range(n))
 
+day_routes: Dict[str, List[Dict[str, object]]] = {}
 
 def optimize_itinerary_routes(
     destination: str,
@@ -141,6 +142,16 @@ def optimize_itinerary_routes(
         updated_day = day.model_copy(update={"activities": reordered_activities})
         optimized_days.append(updated_day)
 
+        day_routes[str(day.day)] = [
+        {
+        "place_name": acts[old_idx].place_name,
+        "time_slot": TIME_SLOT_ORDER[new_idx] if new_idx < len(TIME_SLOT_ORDER) else acts[old_idx].time_slot,
+        "lat": coords[old_idx]["lat"],
+        "lng": coords[old_idx]["lng"],
+        }
+        for new_idx, old_idx in enumerate(best_order)
+        ]
+
     saved_km = round(max(0, total_original_m - total_optimized_m) / 1000.0, 2)
     metrics = {
         "solver": "Google OR-Tools (RoutingModel / PATH_CHEAPEST_ARC)",
@@ -148,6 +159,7 @@ def optimize_itinerary_routes(
         "original_transit_km": round(total_original_m / 1000.0, 2),
         "optimized_transit_km": round(total_optimized_m / 1000.0, 2),
         "distance_saved_km": saved_km,
+        "day_routes": day_routes,
     }
 
     return optimized_days, metrics
